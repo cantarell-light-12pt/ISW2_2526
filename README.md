@@ -54,7 +54,7 @@ The model is trained on the **trimmed** dataset, i.e. the earliest third of the 
 That dataset is then split in two, at a release and never at a row: the earliest **two thirds** of the releases are what the models are trained on, and the remaining third is held back to test them on. Cutting at a release is what makes every training row older than every test row, which is the only arrangement under which the result means "how well would this have predicted what came next". A random row split would instead let a model read a class's future — the same class one release later, barely changed and carrying the answer — which is information no predictor could ever have had.
 
 The run then has two measured phases:
-- **Validation**: each model is cross-validated by **10-fold cross validation** over the training releases alone, on folds stratified so that each holds the buggy share of the whole. This is what one model is chosen over another by; confining it to the training releases is what stops choosing from spending the test set.
+- **Validation**: each model is cross-validated by **10-fold cross validation, repeated 10 times** over the trimmed dataset, each repetition shuffling the rows into different folds stratified so that each holds the buggy share of the whole; every measure is the mean of the ten runs. This is what one model is chosen over another by.
 - **Inference**: each model is then trained on all of the training releases and asked about the held-out ones, which nothing has read until this point.
 
 Both phases compute the following metrics, reported side by side in a single CSV file:

@@ -28,6 +28,8 @@ import java.util.List;
  *                                   one technique per measurement of each model and balancing, in the
  *                                   order they are reported
  * @param folds                      how many folds each of them is cross-validated over
+ * @param repetitions                how many times that cross-validation is run, each time over folds cut
+ *                                   out of a different shuffle of the rows, its figures being averaged
  * @param seed                       what the folds and the samples are drawn with, so that two runs agree
  * @param positiveClass              the label a per-class measure is read of, as it reads in the dataset
  * @param threads                    how many threads a model that can spread itself may use
@@ -39,7 +41,8 @@ import java.util.List;
  */
 @Slf4j
 public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> balancingTechniques,
-                         List<FeatureSelectionKind> featureSelectionTechniques, int folds, int seed,
+                         List<FeatureSelectionKind> featureSelectionTechniques, int folds, int repetitions,
+                         int seed,
                          String positiveClass, int threads, int randomForestIterations, int ibkNeighbours,
                          int infoGainAttributes, String sizeAttribute) {
 
@@ -69,6 +72,10 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
         featureSelectionTechniques = List.copyOf(featureSelectionTechniques);
         if (folds < 2) {
             throw new IllegalArgumentException("A cross-validation needs at least two folds, not " + folds);
+        }
+        if (repetitions < 1) {
+            throw new IllegalArgumentException("A cross-validation is run at least once, not "
+                    + repetitions + " times");
         }
         if (positiveClass == null || positiveClass.isBlank()) {
             throw new IllegalArgumentException("The buggy class has to be named, since precision, "
@@ -132,6 +139,7 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
                 configuredBalancing(),
                 configuredFeatureSelection(),
                 integer("folds", 10),
+                integer("repetitions", 10),
                 integer("seed", 1),
                 stringify("positiveClass", "1"),
                 configuredThreads(),

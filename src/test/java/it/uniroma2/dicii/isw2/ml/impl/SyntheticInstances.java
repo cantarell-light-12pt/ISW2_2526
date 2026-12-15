@@ -55,6 +55,12 @@ final class SyntheticInstances {
      */
     private static final List<String> LABELS = List.of(NOT_BUGGY, BUGGY);
 
+    /**
+     * How many times a test cross-validates a model: more than once, so that what is reported is a mean
+     * of runs over differently shuffled folds, and few enough for the suite to stay quick.
+     */
+    static final int REPETITIONS = 3;
+
     private SyntheticInstances() {
         // Builds instances, and holds none
     }
@@ -211,7 +217,8 @@ final class SyntheticInstances {
 
     /**
      * @return settings a test can run under: the smallest validation there is, since forty rows split
-     * ten ways would decide nothing, and a single thread, since a test has no machine to itself
+     * ten ways would decide nothing, run {@link #REPETITIONS} times, and a single thread, since a test has
+     * no machine to itself
      */
     static MlSettings settings() {
         return settings(ClassifierKind.NAIVE_BAYES, BUGGY);
@@ -236,7 +243,7 @@ final class SyntheticInstances {
      */
     static MlSettings settings(ClassifierKind classifier, String positiveClass, BalancingKind balancing) {
         return new MlSettings(List.of(classifier), List.of(balancing), List.of(FeatureSelectionKind.NONE),
-                2, 1, positiveClass, 1, 10, 1, 1, SIZE);
+                2, REPETITIONS, 1, positiveClass, 1, 10, 1, 1, SIZE);
     }
 
     /**

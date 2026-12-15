@@ -101,7 +101,7 @@ public class BestOutcomeTest {
     @Test
     public void testEveryMeasureReadsTheFigureItIsNamedAfter() {
         EvaluationOutcome outcome = new EvaluationOutcome(ClassifierKind.IBK, BalancingKind.NONE,
-                FeatureSelectionKind.NONE, 10, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, Duration.ZERO);
+                FeatureSelectionKind.NONE, 10, 10, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, Duration.ZERO);
         assertEquals(0.1, Measure.ACCURACY.of(outcome), TOLERANCE);
         assertEquals(0.2, Measure.PRECISION.of(outcome), TOLERANCE);
         assertEquals(0.3, Measure.RECALL.of(outcome), TOLERANCE);
@@ -136,7 +136,7 @@ public class BestOutcomeTest {
      * @return the outcome, every other figure at a value that would make a different winner of it
      */
     private static EvaluationOutcome outcome(ClassifierKind classifier, BalancingKind balancing, double f1) {
-        return new EvaluationOutcome(classifier, balancing, FeatureSelectionKind.NONE, 10,
+        return new EvaluationOutcome(classifier, balancing, FeatureSelectionKind.NONE, 10, 10,
                 1 - f1, 1 - f1, 1 - f1, f1, 1 - f1, 1 - f1, 1 - f1, Duration.ZERO);
     }
 
@@ -149,7 +149,7 @@ public class BestOutcomeTest {
     private static EvaluationOutcome outcome(BalancingKind balancing, FeatureSelectionKind featureSelection,
                                              double f1) {
         return new EvaluationOutcome(ClassifierKind.RANDOM_FOREST, balancing, featureSelection,
-                2, 1 - f1, 1 - f1, 1 - f1, f1, 1 - f1, 1 - f1, 1 - f1, Duration.ZERO);
+                2, 3, 1 - f1, 1 - f1, 1 - f1, f1, 1 - f1, 1 - f1, 1 - f1, Duration.ZERO);
     }
 
 }
