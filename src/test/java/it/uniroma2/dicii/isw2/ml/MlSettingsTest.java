@@ -87,7 +87,22 @@ public class MlSettingsTest {
     @Test
     public void testAValidationOfFewerThanTwoFoldsIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, SELECTION, 1, 1, BUGGY, 1, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 1, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
+    }
+
+    @Test
+    public void testAValidationRunFewerThanOnceIsRefused() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 0, 1, BUGGY, 1, 100, 3, 10, SIZE));
+    }
+
+    /**
+     * The figures the project reports are the mean of ten cross-validations, each over its own shuffle
+     * of the rows, so the number is asserted for the reason the folds are.
+     */
+    @Test
+    public void testTheProjectIsConfiguredToRepeatTheValidationTenTimes() throws MlException {
+        assertEquals(10, MlSettings.load().repetitions());
     }
 
     /**
@@ -98,14 +113,14 @@ public class MlSettingsTest {
     @Test
     public void testAnUnnamedBalancingTechniqueIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, null, SELECTION, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, null, SELECTION, 10, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
     }
 
     @Test
     public void testAnEmptyListOfBalancingTechniquesIsRefused() {
         List<BalancingKind> none = List.of();
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, none, SELECTION, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, none, SELECTION, 10, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
     }
 
     /**
@@ -125,7 +140,7 @@ public class MlSettingsTest {
     @Test
     public void testTheBalancingTechniquesCannotBeWrittenIntoBehindTheSettings() {
         List<BalancingKind> techniques = new ArrayList<>(List.of(BalancingKind.NONE));
-        MlSettings settings = new MlSettings(MODELS, techniques, SELECTION, 10, 1, BUGGY, 1, 100, 3, 10, SIZE);
+        MlSettings settings = new MlSettings(MODELS, techniques, SELECTION, 10, 10, 1, BUGGY, 1, 100, 3, 10, SIZE);
         techniques.add(BalancingKind.SMOTE);
         assertEquals(List.of(BalancingKind.NONE), settings.balancingTechniques());
     }
@@ -137,10 +152,10 @@ public class MlSettingsTest {
     @Test
     public void testAnUnnamedFeatureSelectionIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, null, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, null, 10, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
         List<FeatureSelectionKind> none = List.of();
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, none, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, none, 10, 10, 1, BUGGY, 1, 100, 3, 10, SIZE));
     }
 
     /**
@@ -157,7 +172,7 @@ public class MlSettingsTest {
     @Test
     public void testTheFeatureSelectionsCannotBeWrittenIntoBehindTheSettings() {
         List<FeatureSelectionKind> techniques = new ArrayList<>(SELECTION);
-        MlSettings settings = new MlSettings(MODELS, BALANCING, techniques, 10, 1, BUGGY, 1, 100, 3,
+        MlSettings settings = new MlSettings(MODELS, BALANCING, techniques, 10, 10, 1, BUGGY, 1, 100, 3,
                 10, SIZE);
         techniques.add(FeatureSelectionKind.INFO_GAIN);
         assertEquals(SELECTION, settings.featureSelectionTechniques());
@@ -166,7 +181,7 @@ public class MlSettingsTest {
     @Test
     public void testASelectionByInformationGainKeepingNothingIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 1, BUGGY, 1, 100, 3, 0, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 10, 1, BUGGY, 1, 100, 3, 0, SIZE));
     }
 
     @Test
@@ -183,7 +198,7 @@ public class MlSettingsTest {
     public void testEveryModelIsConfiguredUnderEveryPairingOfTechniques() {
         MlSettings settings = new MlSettings(List.of(ClassifierKind.IBK, ClassifierKind.NAIVE_BAYES),
                 List.of(BalancingKind.NONE, BalancingKind.SMOTE),
-                List.of(FeatureSelectionKind.NONE, FeatureSelectionKind.INFO_GAIN), 10, 1, BUGGY, 1,
+                List.of(FeatureSelectionKind.NONE, FeatureSelectionKind.INFO_GAIN), 10, 10, 1, BUGGY, 1,
                 100, 3, 10, SIZE);
         List<ModelConfiguration> configurations = settings.configurations();
         assertEquals(8, configurations.size());
@@ -205,7 +220,7 @@ public class MlSettingsTest {
     public void testAnUnnamedSizeAttributeIsRefused() {
         for (String size : new String[] {null, "", " "}) {
             assertThrows(IllegalArgumentException.class,
-                    () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 1, BUGGY, 1, 100, 3, 10, size));
+                    () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 10, 1, BUGGY, 1, 100, 3, 10, size));
         }
     }
 
@@ -227,17 +242,17 @@ public class MlSettingsTest {
     @Test
     public void testAnUnnamedBuggyClassIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 1, " ", 1, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 10, 1, " ", 1, 100, 3, 10, SIZE));
     }
 
     @Test
     public void testAModelBuiltOutOfNothingIsRefused() {
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 1, BUGGY, 1, 0, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 10, 1, BUGGY, 1, 0, 3, 10, SIZE));
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 1, BUGGY, 1, 100, 0, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 10, 1, BUGGY, 1, 100, 0, 10, SIZE));
         assertThrows(IllegalArgumentException.class,
-                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 1, BUGGY, 0, 100, 3, 10, SIZE));
+                () -> new MlSettings(MODELS, BALANCING, SELECTION, 10, 10, 1, BUGGY, 0, 100, 3, 10, SIZE));
     }
 
     /**
@@ -263,7 +278,7 @@ public class MlSettingsTest {
      * @return settings holding them, everything else left at something workable
      */
     private static MlSettings settings(List<ClassifierKind> classifiers) {
-        return new MlSettings(classifiers, BALANCING, SELECTION, 10, 1, BUGGY, 1, 100, 3, 10, SIZE);
+        return new MlSettings(classifiers, BALANCING, SELECTION, 10, 10, 1, BUGGY, 1, 100, 3, 10, SIZE);
     }
 
 }

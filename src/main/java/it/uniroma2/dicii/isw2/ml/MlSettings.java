@@ -28,6 +28,8 @@ import java.util.List;
  *                                   one technique per measurement of each model and balancing, in the
  *                                   order they are reported
  * @param folds                      how many folds each of them is cross-validated over
+ * @param repetitions                how many times that cross-validation is run, each time over folds cut
+ *                                   out of a different shuffle of the rows, its figures being averaged
  * @param seed                       what the folds and the samples are drawn with, so that two runs agree
  * @param positiveClass              the label a per-class measure is read of, as it reads in the dataset
  * @param threads                    how many threads a model that can spread itself may use
@@ -39,36 +41,31 @@ import java.util.List;
  */
 @Slf4j
 public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> balancingTechniques,
-                         List<FeatureSelectionKind> featureSelectionTechniques, int folds, int seed,
+                         List<FeatureSelectionKind> featureSelectionTechniques, int folds, int repetitions,
+                         int seed,
                          String positiveClass, int threads, int randomForestIterations, int ibkNeighbours,
                          int infoGainAttributes, String sizeAttribute) {
 
     private static final String PREFIX = "project.ml.";
 
     public MlSettings {
-        if (classifiers == null || classifiers.isEmpty()) {
-            throw new IllegalArgumentException("There is no model to measure: at least one classifier "
-                    + "has to be configured through '" + PREFIX + "classifiers'");
-        }
-        // Copied, so that the list the settings were built from cannot be written into behind them
-        classifiers = List.copyOf(classifiers);
+        classifiers = named(classifiers, "There is no model to measure: at least one classifier has to "
+                + "be configured through '" + PREFIX + "classifiers'");
         // Named rather than defaulted to NONE, so that "the rows were not balanced" is something the
         // settings were told and never something they fell back on
-        if (balancingTechniques == null || balancingTechniques.isEmpty()) {
-            throw new IllegalArgumentException("How the training rows are balanced has to be named "
-                    + "through '" + PREFIX + "balancing', even when the answer is "
-                    + BalancingKind.NONE.getLabel());
-        }
-        balancingTechniques = List.copyOf(balancingTechniques);
+        balancingTechniques = named(balancingTechniques, "How the training rows are balanced has to be "
+                + "named through '" + PREFIX + "balancing', even when the answer is "
+                + BalancingKind.NONE.getLabel());
         // Named for the same reason: "every attribute" is a technique, and has to be chosen as one
-        if (featureSelectionTechniques == null || featureSelectionTechniques.isEmpty()) {
-            throw new IllegalArgumentException("Which attributes a model is trained on has to be named "
-                    + "through '" + PREFIX + "featureSelection', even when the answer is "
-                    + FeatureSelectionKind.NONE.getLabel());
-        }
-        featureSelectionTechniques = List.copyOf(featureSelectionTechniques);
+        featureSelectionTechniques = named(featureSelectionTechniques, "Which attributes a model is trained "
+                + "on has to be named through '" + PREFIX + "featureSelection', even when the answer is "
+                + FeatureSelectionKind.NONE.getLabel());
         if (folds < 2) {
             throw new IllegalArgumentException("A cross-validation needs at least two folds, not " + folds);
+        }
+        if (repetitions < 1) {
+            throw new IllegalArgumentException("A cross-validation is run at least once, not "
+                    + repetitions + " times");
         }
         if (positiveClass == null || positiveClass.isBlank()) {
             throw new IllegalArgumentException("The buggy class has to be named, since precision, "
@@ -90,6 +87,23 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
             throw new IllegalArgumentException("The attribute the size of a class is read off has to be "
                     + "named, since NPofB20 measures the effort of an inspection by it");
         }
+    }
+
+    /**
+     * Checks a list of options was given at all, and copies it, so that the list the settings were built
+     * from cannot be written into behind them.
+     *
+     * @param options the options the settings were given
+     * @param missing what to say when there are none
+     * @param <T>     what the options are
+     * @return an unmodifiable copy of them
+     * @throws IllegalArgumentException if there are none
+     */
+    private static <T> List<T> named(List<T> options, String missing) {
+        if (options == null || options.isEmpty()) {
+            throw new IllegalArgumentException(missing);
+        }
+        return List.copyOf(options);
     }
 
     /**
@@ -132,6 +146,7 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
                 configuredBalancing(),
                 configuredFeatureSelection(),
                 integer("folds", 10),
+                integer("repetitions", 10),
                 integer("seed", 1),
                 stringify("positiveClass", "1"),
                 configuredThreads(),

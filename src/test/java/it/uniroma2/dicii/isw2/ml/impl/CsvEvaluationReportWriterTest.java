@@ -28,7 +28,8 @@ import static org.junit.Assert.assertTrue;
 public class CsvEvaluationReportWriterTest {
 
     private static final List<String> COLUMNS = List.of("Classifier", "Balancing", "FeatureSelection",
-            "Folds", "Accuracy", "Precision", "Recall", "F1", "AUC", "Kappa", "NPofB20", "ElapsedSeconds");
+            "Folds", "Repetitions", "Accuracy", "Precision", "Recall", "F1", "AUC", "Kappa", "NPofB20",
+            "ElapsedSeconds");
 
     @Rule
     public TemporaryFolder output = new TemporaryFolder();
@@ -65,7 +66,7 @@ public class CsvEvaluationReportWriterTest {
         }
         List<String> lines = lines();
         assertEquals(2, lines.size());
-        assertEquals("RandomForest,None,None,10,0.8532,0.4211,0.3125,0.3587,0.7419,0.2604,0.4167,12",
+        assertEquals("RandomForest,None,None,10,10,0.8532,0.4211,0.3125,0.3587,0.7419,0.2604,0.4167,12",
                 lines.get(1));
     }
 
@@ -127,7 +128,7 @@ public class CsvEvaluationReportWriterTest {
         }
         List<String> lines = lines();
         assertEquals(2, lines.size());
-        assertTrue(lines.get(1).startsWith("RandomForest,None,None,10,0.9,"));
+        assertTrue(lines.get(1).startsWith("RandomForest,None,None,10,10,0.9,"));
     }
 
     /**
@@ -137,7 +138,7 @@ public class CsvEvaluationReportWriterTest {
                                              double fMeasure, double areaUnderRoc, double kappa,
                                              double npofb20) {
         return new EvaluationOutcome(ClassifierKind.RANDOM_FOREST, BalancingKind.NONE, FeatureSelectionKind.NONE,
-                10, accuracy, precision, recall, fMeasure, areaUnderRoc, kappa, npofb20,
+                10, 10, accuracy, precision, recall, fMeasure, areaUnderRoc, kappa, npofb20,
                 Duration.ofSeconds(12));
     }
 

@@ -21,6 +21,7 @@ import java.util.Random;
 import static it.uniroma2.dicii.isw2.ml.impl.SyntheticInstances.configuration;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -121,10 +122,11 @@ public class CrossValidatingEvaluatorTest {
     }
 
     @Test
-    public void testTheOutcomeNamesTheModelAndTheFoldsItWasMeasuredOver() throws MlException {
+    public void testTheOutcomeNamesTheModelAndTheValidationsItWasMeasuredBy() throws MlException {
         EvaluationOutcome outcome = evaluator.evaluate(data, NAIVE_BAYES);
         assertEquals(ClassifierKind.NAIVE_BAYES, outcome.classifier());
         assertEquals(settings.folds(), outcome.folds());
+        assertEquals(settings.repetitions(), outcome.repetitions());
     }
 
     @Test
@@ -205,31 +207,96 @@ public class CrossValidatingEvaluatorTest {
 
     /**
      * The folds are cut here rather than by Weka, so that every prediction can be paired with the row it
-     * was of — and cut exactly as Weka cuts them, which is what this holds the evaluator to: every
-     * figure Weka computes has to come out as {@code crossValidateModel} would have it, to the last
+     * was of — and cut exactly as Weka cuts them, run after run, which is what this holds the evaluator
+     * to: every figure Weka computes has to come out as the mean of as many runs of
+     * {@code crossValidateModel}, each drawing from the seed plus the number of the run, to the last
      * digit, for every model and under the techniques that draw random numbers of their own. The rows
      * are noise, so that a figure is no round number a mistake could land on by chance.
      */
     @Test
-    public void testTheFiguresAreThoseOfWekasOwnCrossValidation() throws Exception {
+    public void testTheFiguresAreTheMeanOfWekasOwnCrossValidations() throws Exception {
         Instances noise = SyntheticInstances.imbalanced(IMBALANCED_ROWS, IMBALANCED_BUGGY_ROWS);
-        WekaClassifierFactory factory = new WekaClassifierFactory(settings);
-        int buggy = noise.classAttribute().indexOfValue(SyntheticInstances.BUGGY);
         for (ModelConfiguration configuration : List.of(IBK, NAIVE_BAYES, RANDOM_FOREST,
                 new ModelConfiguration(ClassifierKind.RANDOM_FOREST, BalancingKind.SMOTE,
                         FeatureSelectionKind.BACKWARD_SEARCH))) {
-            Evaluation weka = new Evaluation(noise);
-            weka.crossValidateModel(factory.build(configuration), noise, settings.folds(),
-                    new Random(settings.seed()));
-            EvaluationOutcome outcome = evaluator.evaluate(noise, configuration);
-            String model = configuration.describe();
-            assertEquals(model, weka.pctCorrect() / 100, outcome.accuracy(), TOLERANCE);
-            assertEquals(model, weka.precision(buggy), outcome.precision(), TOLERANCE);
-            assertEquals(model, weka.recall(buggy), outcome.recall(), TOLERANCE);
-            assertEquals(model, weka.fMeasure(buggy), outcome.fMeasure(), TOLERANCE);
-            assertEquals(model, weka.areaUnderROC(buggy), outcome.areaUnderRoc(), TOLERANCE);
-            assertEquals(model, weka.kappa(), outcome.kappa(), TOLERANCE);
+            assertTheFiguresAreTheMeanOfWekas(noise, configuration, settings);
         }
+    }
+
+    /**
+     * A validation run once is the one the evaluator ran before it ran any more: its folds are drawn
+     * from the seed itself, so a figure quoted from a single run is still the one it reports.
+     */
+    @Test
+    public void testASingleRunIsWekasOwnCrossValidationOverTheSeed() throws Exception {
+        Instances noise = SyntheticInstances.imbalanced(IMBALANCED_ROWS, IMBALANCED_BUGGY_ROWS);
+        MlSettings once = runOnce(settings);
+        assertTheFiguresAreTheMeanOfWekas(noise, RANDOM_FOREST, once);
+    }
+
+    /**
+     * @param repeated settings validating some number of times
+     * @return the same settings, validating once
+     */
+    private static MlSettings runOnce(MlSettings repeated) {
+        return new MlSettings(repeated.classifiers(), repeated.balancingTechniques(),
+                repeated.featureSelectionTechniques(), repeated.folds(), 1, repeated.seed(),
+                repeated.positiveClass(), repeated.threads(), repeated.randomForestIterations(),
+                repeated.ibkNeighbours(), repeated.infoGainAttributes(), repeated.sizeAttribute());
+    }
+
+    /**
+     * Holds the evaluator to the mean of the runs of {@code crossValidateModel} the settings ask for, the
+     * first drawing from the seed and every later one from the next number.
+     *
+     * @param data          the rows to validate over
+     * @param configuration the model to validate
+     * @param runSettings   how many folds to cut, how many times, and from which seed
+     * @throws Exception if Weka cannot validate the model
+     */
+    private static void assertTheFiguresAreTheMeanOfWekas(Instances data, ModelConfiguration configuration,
+                                                          MlSettings runSettings) throws Exception {
+        WekaClassifierFactory factory = new WekaClassifierFactory(runSettings);
+        int buggy = data.classAttribute().indexOfValue(SyntheticInstances.BUGGY);
+        int runs = runSettings.repetitions();
+        double[] sums = new double[6];
+        for (int run = 0; run < runs; run++) {
+            Evaluation weka = new Evaluation(data);
+            weka.crossValidateModel(factory.build(configuration), data, runSettings.folds(),
+                    new Random((long) runSettings.seed() + run));
+            sums[0] += weka.pctCorrect() / 100;
+            sums[1] += weka.precision(buggy);
+            sums[2] += weka.recall(buggy);
+            sums[3] += weka.fMeasure(buggy);
+            sums[4] += weka.areaUnderROC(buggy);
+            sums[5] += weka.kappa();
+        }
+        EvaluationOutcome outcome =
+                new CrossValidatingEvaluator(factory, runSettings).evaluate(data, configuration);
+        String model = configuration.describe();
+        assertEquals(model, runs, outcome.repetitions());
+        assertEquals(model, sums[0] / runs, outcome.accuracy(), TOLERANCE);
+        assertEquals(model, sums[1] / runs, outcome.precision(), TOLERANCE);
+        assertEquals(model, sums[2] / runs, outcome.recall(), TOLERANCE);
+        assertEquals(model, sums[3] / runs, outcome.fMeasure(), TOLERANCE);
+        assertEquals(model, sums[4] / runs, outcome.areaUnderRoc(), TOLERANCE);
+        assertEquals(model, sums[5] / runs, outcome.kappa(), TOLERANCE);
+    }
+
+    /**
+     * The runs differ only in how the rows were shuffled into folds, so a model whose figures moved not
+     * at all between them would mean every run cut the same folds, and the mean is of one run counted
+     * several times over.
+     */
+    @Test
+    public void testTheRunsAreCutOutOfDifferentShuffles() throws MlException {
+        Instances noise = SyntheticInstances.imbalanced(IMBALANCED_ROWS, IMBALANCED_BUGGY_ROWS);
+        MlSettings once = runOnce(settings);
+        EvaluationOutcome single =
+                new CrossValidatingEvaluator(new WekaClassifierFactory(once), once).evaluate(noise, IBK);
+        EvaluationOutcome repeated = evaluator.evaluate(noise, IBK);
+        assertNotEquals("Every run cut the same folds", single.areaUnderRoc(), repeated.areaUnderRoc(),
+                TOLERANCE);
     }
 
     /**
@@ -265,7 +332,7 @@ public class CrossValidatingEvaluatorTest {
     @Test
     public void testADatasetWithoutTheSizeAttributeCannotBeMeasured() {
         MlSettings unsized = new MlSettings(settings.classifiers(), settings.balancingTechniques(),
-                settings.featureSelectionTechniques(), settings.folds(), settings.seed(),
+                settings.featureSelectionTechniques(), settings.folds(), settings.repetitions(), settings.seed(),
                 settings.positiveClass(), settings.threads(), settings.randomForestIterations(),
                 settings.ibkNeighbours(), settings.infoGainAttributes(), "LOC");
         ModelEvaluator misreading = new CrossValidatingEvaluator(new WekaClassifierFactory(unsized), unsized);

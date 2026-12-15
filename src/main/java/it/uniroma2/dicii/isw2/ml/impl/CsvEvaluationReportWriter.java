@@ -41,7 +41,8 @@ public class CsvEvaluationReportWriter implements AutoCloseable {
     private static final int SCALE = 4;
 
     private static final List<String> COLUMNS = List.of("Classifier", "Balancing", "FeatureSelection",
-            "Folds", "Accuracy", "Precision", "Recall", "F1", "AUC", "Kappa", "NPofB20", "ElapsedSeconds");
+            "Folds", "Repetitions", "Accuracy", "Precision", "Recall", "F1", "AUC", "Kappa", "NPofB20",
+            "ElapsedSeconds");
 
     private final Path file;
     private final BufferedWriter writer;
@@ -96,6 +97,7 @@ public class CsvEvaluationReportWriter implements AutoCloseable {
         row.add(escape(outcome.balancing().getLabel()));
         row.add(escape(outcome.featureSelection().getLabel()));
         row.add(String.valueOf(outcome.folds()));
+        row.add(String.valueOf(outcome.repetitions()));
         row.add(format(outcome.accuracy()));
         row.add(format(outcome.precision()));
         row.add(format(outcome.recall()));

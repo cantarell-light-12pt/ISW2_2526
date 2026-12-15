@@ -166,9 +166,9 @@ public class MlWorkflow {
         ModelEvaluator evaluator =
                 new CrossValidatingEvaluator(new WekaClassifierFactory(settings), settings);
         List<ModelConfiguration> configurations = settings.configurations();
-        log.info("Validating {} models under {} balancing techniques and {} feature selections over {} "
-                        + "folds", settings.classifiers().size(), settings.balancingTechniques().size(),
-                settings.featureSelectionTechniques().size(), settings.folds());
+        log.info("Validating {} models under {} balancing techniques and {} feature selections {} times "
+                        + "over {} folds", settings.classifiers().size(), settings.balancingTechniques().size(),
+                settings.featureSelectionTechniques().size(), settings.repetitions(), settings.folds());
         List<EvaluationOutcome> outcomes = new ArrayList<>(configurations.size());
         for (ModelConfiguration configuration : configurations) {
             try {
@@ -195,12 +195,12 @@ public class MlWorkflow {
      * taken out.
      *
      * @param outcomes how each model scored under each pairing
-     * @param settings the models, in the order they were measured, and the folds cut
+     * @param settings the models, in the order they were measured, the folds cut and how many times
      */
     private static void summarise(List<EvaluationOutcome> outcomes, MlSettings settings) {
         StringBuilder table = new StringBuilder(String.format(Locale.ROOT,
-                "How each model predicts the buggy classes, validated over %d folds of the trimmed "
-                        + "dataset:%n", settings.folds()));
+                "How each model predicts the buggy classes, on average over %d validations over %d folds "
+                        + "of the trimmed dataset:%n", settings.repetitions(), settings.folds()));
         table.append(String.format(Locale.ROOT, ROW_FORMAT, "Classifier", "Balancing", "FeatureSelection",
                 "Accuracy", "Precision", "Recall", "F1", "AUC", "Kappa", "NPofB20"));
         for (EvaluationOutcome outcome : outcomes) {
