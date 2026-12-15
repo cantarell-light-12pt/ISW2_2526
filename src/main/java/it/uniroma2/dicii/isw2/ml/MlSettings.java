@@ -49,27 +49,17 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
     private static final String PREFIX = "project.ml.";
 
     public MlSettings {
-        if (classifiers == null || classifiers.isEmpty()) {
-            throw new IllegalArgumentException("There is no model to measure: at least one classifier "
-                    + "has to be configured through '" + PREFIX + "classifiers'");
-        }
-        // Copied, so that the list the settings were built from cannot be written into behind them
-        classifiers = List.copyOf(classifiers);
+        classifiers = named(classifiers, "There is no model to measure: at least one classifier has to "
+                + "be configured through '" + PREFIX + "classifiers'");
         // Named rather than defaulted to NONE, so that "the rows were not balanced" is something the
         // settings were told and never something they fell back on
-        if (balancingTechniques == null || balancingTechniques.isEmpty()) {
-            throw new IllegalArgumentException("How the training rows are balanced has to be named "
-                    + "through '" + PREFIX + "balancing', even when the answer is "
-                    + BalancingKind.NONE.getLabel());
-        }
-        balancingTechniques = List.copyOf(balancingTechniques);
+        balancingTechniques = named(balancingTechniques, "How the training rows are balanced has to be "
+                + "named through '" + PREFIX + "balancing', even when the answer is "
+                + BalancingKind.NONE.getLabel());
         // Named for the same reason: "every attribute" is a technique, and has to be chosen as one
-        if (featureSelectionTechniques == null || featureSelectionTechniques.isEmpty()) {
-            throw new IllegalArgumentException("Which attributes a model is trained on has to be named "
-                    + "through '" + PREFIX + "featureSelection', even when the answer is "
-                    + FeatureSelectionKind.NONE.getLabel());
-        }
-        featureSelectionTechniques = List.copyOf(featureSelectionTechniques);
+        featureSelectionTechniques = named(featureSelectionTechniques, "Which attributes a model is trained "
+                + "on has to be named through '" + PREFIX + "featureSelection', even when the answer is "
+                + FeatureSelectionKind.NONE.getLabel());
         if (folds < 2) {
             throw new IllegalArgumentException("A cross-validation needs at least two folds, not " + folds);
         }
@@ -97,6 +87,23 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
             throw new IllegalArgumentException("The attribute the size of a class is read off has to be "
                     + "named, since NPofB20 measures the effort of an inspection by it");
         }
+    }
+
+    /**
+     * Checks a list of options was given at all, and copies it, so that the list the settings were built
+     * from cannot be written into behind them.
+     *
+     * @param options the options the settings were given
+     * @param missing what to say when there are none
+     * @param <T>     what the options are
+     * @return an unmodifiable copy of them
+     * @throws IllegalArgumentException if there are none
+     */
+    private static <T> List<T> named(List<T> options, String missing) {
+        if (options == null || options.isEmpty()) {
+            throw new IllegalArgumentException(missing);
+        }
+        return List.copyOf(options);
     }
 
     /**
