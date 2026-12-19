@@ -67,7 +67,11 @@ import java.util.Optional;
 public class MlWorkflow {
 
     private static final String DATASET_SUFFIX = ".csv";
-    private static final String TRIMMED_SUFFIX = "-trimmed.csv";
+    /**
+     * What the trimmed dataset is named with, after the project. Visible to {@link WhatIfWorkflow}, which
+     * reads the rows back rather than trimming the whole dataset a second time.
+     */
+    static final String TRIMMED_SUFFIX = "-trimmed.csv";
     private static final String REPORT_SUFFIX = "-evaluation.csv";
 
     /**
