@@ -53,6 +53,16 @@ public class MlSettingsTest {
         assertEquals(10, MlSettings.load().folds());
     }
 
+    /**
+     * The what-if study is required to predict with a random forest trained on the rows as they are, so
+     * the configuration is asserted rather than merely read, as the number of folds is.
+     */
+    @Test
+    public void testTheWhatIfModelIsAnUnbalancedUnselectedRandomForest() throws MlException {
+        assertEquals(new ModelConfiguration(ClassifierKind.RANDOM_FOREST, BalancingKind.NONE,
+                FeatureSelectionKind.NONE), MlSettings.whatIfModel());
+    }
+
     @Test
     public void testTheConfiguredModelsAndKnobsAreRead() throws MlException {
         MlSettings settings = MlSettings.load();

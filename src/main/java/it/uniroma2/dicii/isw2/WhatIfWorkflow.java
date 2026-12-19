@@ -5,24 +5,30 @@ import it.uniroma2.dicii.isw2.dataset.exception.DatasetException;
 import it.uniroma2.dicii.isw2.dataset.impl.WekaCsvDatasetReader;
 import it.uniroma2.dicii.isw2.dataset.impl.WekaCsvDatasetSaver;
 import it.uniroma2.dicii.isw2.ml.MlSettings;
+import it.uniroma2.dicii.isw2.ml.ModelTrainer;
 import it.uniroma2.dicii.isw2.ml.SmellDatasetBuilder;
 import it.uniroma2.dicii.isw2.ml.exception.MlException;
-import it.uniroma2.dicii.isw2.ml.impl.ReleaseDatasetTrimmer;
+import it.uniroma2.dicii.isw2.ml.impl.WekaClassifierFactory;
+import it.uniroma2.dicii.isw2.ml.impl.WekaModelTrainer;
 import it.uniroma2.dicii.isw2.ml.impl.WekaSmellDatasetBuilder;
+import it.uniroma2.dicii.isw2.ml.model.ModelConfiguration;
 import it.uniroma2.dicii.isw2.ml.model.SmellGate;
 import it.uniroma2.dicii.isw2.properties.PropertiesManager;
 import lombok.extern.slf4j.Slf4j;
+import weka.classifiers.Classifier;
 import weka.core.Instances;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 /**
- * Builds the datasets the what-if study on the code smells is run over: how many of the buggy classes
- * could have been spared, had they held no smell.
+ * Builds the datasets the what-if study on the code smells is run over, and trains the model it predicts
+ * them with: how many of the buggy classes could have been spared, had they held no smell.
  * <p>
- * Everything starts from <b>A</b>, the dataset the models are studied on: the whole dataset trimmed to
- * the earliest {@code project.ml.trimFraction} of its releases, by the same trimmer {@link MlWorkflow}
- * cuts it with, so that the two workflows study the same rows. Out of it come:
+ * Everything starts from <b>A</b>, the dataset the models are studied on: the trimmed dataset
+ * {@link MlWorkflow} writes, read back as it is rather than trimmed again out of the whole one, so that
+ * the two workflows study the very same rows and {@link MlWorkflow} has to have run first. Out of it
+ * come:
  * <ul>
  *     <li><b>B+</b>, the rows of A counting at least one smell, of any severity;</li>
  *     <li><b>C</b>, the rows of A counting none, so that B+ and C split A in two;</li>
@@ -32,6 +38,11 @@ import java.nio.file.Path;
  * Each is written beside the whole dataset, as {@code <project>-A.csv}, {@code <project>-Bplus.csv},
  * {@code <project>-C.csv} and {@code <project>-B_<gate>.csv}, with the columns naming each row still on
  * it, since what the study counts in the end are classes.
+ * <p>
+ * The model the study predicts with is then trained on the whole of A: the one configured through
+ * {@code project.ml.whatIf.*} — a random forest, its training rows neither balanced nor reduced to a
+ * selection of their attributes — built by the same factory {@link MlWorkflow} cross-validates its models
+ * with, and trained on A without the columns naming each row, as every model of that workflow is.
  * <p>
  * A second entry point rather than a step of {@link MlWorkflow}: building these takes seconds, choosing
  * the classifier a quarter of an hour.
@@ -59,26 +70,25 @@ public class WhatIfWorkflow {
     public void execute() {
         try {
             MlSettings settings = MlSettings.load();
-            Instances a = trimmedDataset(settings.positiveClass());
+            Instances a = trimmedDataset();
             buildDatasets(a, settings.positiveClass());
             log.info("What-if datasets built successfully!");
+            train(a, settings);
+            log.info("What-if model trained successfully!");
         } catch (DatasetException e) {
             log.error("Error reading the dataset, or writing the ones built out of it", e);
         } catch (MlException e) {
-            log.error("Error building the what-if datasets", e);
+            log.error("Error building the what-if datasets, or training the model on them", e);
         }
     }
 
     /**
-     * @param positiveClass the label of the buggy class, as it reads in the dataset
      * @return A: the rows of the releases the models are studied on, with the columns naming them
-     * @throws DatasetException if the dataset cannot be read
-     * @throws MlException      if it cannot be trimmed
+     * @throws DatasetException if the trimmed dataset has not been written yet, or cannot be read
      */
-    private Instances trimmedDataset(String positiveClass) throws DatasetException, MlException {
-        Path file = datasetDirectory.resolve(projectName + DATASET_SUFFIX);
-        Instances whole = new WekaCsvDatasetReader().readRetainingIdentity(file);
-        return new ReleaseDatasetTrimmer(MlSettings.trimFraction(), positiveClass, file).trim(whole);
+    private Instances trimmedDataset() throws DatasetException {
+        return new WekaCsvDatasetReader().readRetainingIdentity(
+                datasetDirectory.resolve(projectName + MlWorkflow.TRIMMED_SUFFIX));
     }
 
     /**
@@ -104,6 +114,31 @@ public class WhatIfWorkflow {
             String name = GATED_PREFIX + gate.getLabel();
             save(builder.gated(a, gate), name, "-" + name + DATASET_SUFFIX, positiveClass);
         }
+    }
+
+    /**
+     * Trains the configured model on every row of A, without the columns naming them: a model has
+     * nothing to learn from which release a class belongs to or what it is called, and the rows it will
+     * be asked about are A's, or built out of them, under the same names.
+     *
+     * @param a        the dataset to train on, with the columns naming each row still on it
+     * @param settings how the models are built: the size of the forest, its seed and its threads
+     * @return the trained model, which the what-if datasets are predicted with
+     * @throws DatasetException if the columns naming the rows cannot be dropped
+     * @throws MlException      if the configured model names nothing, or cannot be trained on A
+     */
+    private Classifier train(Instances a, MlSettings settings) throws DatasetException, MlException {
+        ModelConfiguration configuration = MlSettings.whatIfModel();
+        Instances rows = WekaCsvDatasetReader.withoutIdentityColumns(
+                datasetDirectory.resolve(projectName + A_SUFFIX), a);
+        log.info("Training {} on the {} rows of dataset A, described by {} metrics", configuration.describe(),
+                rows.numInstances(), rows.numAttributes() - 1);
+        ModelTrainer trainer = new WekaModelTrainer(new WekaClassifierFactory(settings));
+        long start = System.nanoTime();
+        Classifier model = trainer.train(rows, configuration);
+        log.info("{} trained in {} ms", configuration.describe(),
+                Duration.ofNanos(System.nanoTime() - start).toMillis());
+        return model;
     }
 
     /**

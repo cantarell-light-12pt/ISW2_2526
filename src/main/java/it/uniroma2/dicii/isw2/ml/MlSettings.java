@@ -134,6 +134,24 @@ public record MlSettings(List<ClassifierKind> classifiers, List<BalancingKind> b
     }
 
     /**
+     * Reads which model the what-if study on the code smells predicts with. One model, rather than a
+     * list of them: the study asks what that model says of the classes had they held no smell, and the
+     * comparison {@link #configurations()} runs is what chose it. Each of the three is named on its own,
+     * and falls back on a forest trained on the rows as they are, every attribute kept, when the
+     * properties leave it open.
+     *
+     * @return the classifier, balancing technique and feature selection to train it with
+     * @throws MlException if one of the names configured names nothing
+     */
+    public static ModelConfiguration whatIfModel() throws MlException {
+        return new ModelConfiguration(
+                ClassifierKind.from(stringify("whatIf.classifier", ClassifierKind.RANDOM_FOREST.getLabel())),
+                BalancingKind.from(stringify("whatIf.balancing", BalancingKind.NONE.getLabel())),
+                FeatureSelectionKind.from(stringify("whatIf.featureSelection",
+                        FeatureSelectionKind.NONE.getLabel())));
+    }
+
+    /**
      * Reads the settings out of the properties of the project, falling back on the values below for any
      * of them the file does not carry.
      *
