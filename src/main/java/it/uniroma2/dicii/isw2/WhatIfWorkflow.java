@@ -4,15 +4,20 @@ import it.uniroma2.dicii.isw2.dataset.DatasetSaver;
 import it.uniroma2.dicii.isw2.dataset.exception.DatasetException;
 import it.uniroma2.dicii.isw2.dataset.impl.WekaCsvDatasetReader;
 import it.uniroma2.dicii.isw2.dataset.impl.WekaCsvDatasetSaver;
+import it.uniroma2.dicii.isw2.ml.DatasetPredictor;
 import it.uniroma2.dicii.isw2.ml.MlSettings;
 import it.uniroma2.dicii.isw2.ml.ModelTrainer;
 import it.uniroma2.dicii.isw2.ml.SmellDatasetBuilder;
 import it.uniroma2.dicii.isw2.ml.exception.MlException;
+import it.uniroma2.dicii.isw2.ml.impl.CsvWhatIfReportWriter;
 import it.uniroma2.dicii.isw2.ml.impl.WekaClassifierFactory;
+import it.uniroma2.dicii.isw2.ml.impl.WekaDatasetPredictor;
 import it.uniroma2.dicii.isw2.ml.impl.WekaModelTrainer;
 import it.uniroma2.dicii.isw2.ml.impl.WekaSmellDatasetBuilder;
 import it.uniroma2.dicii.isw2.ml.model.ModelConfiguration;
+import it.uniroma2.dicii.isw2.ml.model.Predictions;
 import it.uniroma2.dicii.isw2.ml.model.SmellGate;
+import it.uniroma2.dicii.isw2.ml.model.SmellPrevention;
 import it.uniroma2.dicii.isw2.properties.PropertiesManager;
 import lombok.extern.slf4j.Slf4j;
 import weka.classifiers.Classifier;
@@ -20,6 +25,12 @@ import weka.core.Instances;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Builds the datasets the what-if study on the code smells is run over, and trains the model it predicts
@@ -44,6 +55,14 @@ import java.time.Duration;
  * selection of their attributes — built by the same factory {@link MlWorkflow} cross-validates its models
  * with, and trained on A without the columns naming each row, as every model of that workflow is.
  * <p>
+ * Last, that model predicts A, B+, C and every B_G, and the study counts, per gate, the classes it takes
+ * for buggy in A and for clean in B_G: those the gate could have spared. They are reported in total, as a
+ * share of every class it takes for buggy in A, and as a share of the preventable ones, those it takes for
+ * buggy in B+ — zeroing the smells of a class holding none changes nothing about it. Every count is of
+ * the model's answers, since the label of a class as it would read with no smell was never observed; the
+ * labels of each dataset are logged beside them all the same. The counts are written to
+ * {@code <project>-whatif.csv}, one row per gate.
+ * <p>
  * A second entry point rather than a step of {@link MlWorkflow}: building these takes seconds, choosing
  * the classifier a quarter of an hour.
  */
@@ -55,6 +74,7 @@ public class WhatIfWorkflow {
     private static final String B_PLUS_SUFFIX = "-Bplus.csv";
     private static final String C_SUFFIX = "-C.csv";
     private static final String GATED_PREFIX = "B_";
+    private static final String REPORT_SUFFIX = "-whatif.csv";
 
     private final String projectName;
     private final Path datasetDirectory;
@@ -71,14 +91,16 @@ public class WhatIfWorkflow {
         try {
             MlSettings settings = MlSettings.load();
             Instances a = trimmedDataset();
-            buildDatasets(a, settings.positiveClass());
+            WhatIfDatasets datasets = buildDatasets(a, settings.positiveClass());
             log.info("What-if datasets built successfully!");
-            train(a, settings);
+            Classifier model = train(a, settings);
             log.info("What-if model trained successfully!");
+            predict(model, datasets, settings.positiveClass());
+            log.info("What-if datasets predicted successfully!");
         } catch (DatasetException e) {
             log.error("Error reading the dataset, or writing the ones built out of it", e);
         } catch (MlException e) {
-            log.error("Error building the what-if datasets, or training the model on them", e);
+            log.error("Error building the what-if datasets, training the model on them or predicting them", e);
         }
     }
 
@@ -96,10 +118,11 @@ public class WhatIfWorkflow {
      *
      * @param a             the dataset the others are built from
      * @param positiveClass the label of the buggy class, as it reads in the dataset
+     * @return the datasets built, A included, with the columns naming each row still on them
      * @throws DatasetException if a dataset cannot be written
      * @throws MlException      if A does not count the smells of every row, or B+ and C do not split it
      */
-    private void buildDatasets(Instances a, String positiveClass) throws DatasetException, MlException {
+    private WhatIfDatasets buildDatasets(Instances a, String positiveClass) throws DatasetException, MlException {
         Instances withSmells = builder.withSmells(a);
         Instances withoutSmells = builder.withoutSmells(a);
         if (withSmells.numInstances() + withoutSmells.numInstances() != a.numInstances()) {
@@ -110,10 +133,13 @@ public class WhatIfWorkflow {
         save(a, "A", A_SUFFIX, positiveClass);
         save(withSmells, "B+", B_PLUS_SUFFIX, positiveClass);
         save(withoutSmells, "C", C_SUFFIX, positiveClass);
+        Map<SmellGate, Instances> gated = new EnumMap<>(SmellGate.class);
         for (SmellGate gate : SmellGate.values()) {
-            String name = GATED_PREFIX + gate.getLabel();
-            save(builder.gated(a, gate), name, "-" + name + DATASET_SUFFIX, positiveClass);
+            Instances gatedData = builder.gated(a, gate);
+            save(gatedData, gatedName(gate), gatedSuffix(gate), positiveClass);
+            gated.put(gate, gatedData);
         }
+        return new WhatIfDatasets(a, withSmells, withoutSmells, Collections.unmodifiableMap(gated));
     }
 
     /**
@@ -139,6 +165,88 @@ public class WhatIfWorkflow {
         log.info("{} trained in {} ms", configuration.describe(),
                 Duration.ofNanos(System.nanoTime() - start).toMillis());
         return model;
+    }
+
+    /**
+     * Predicts every what-if dataset with the model trained on A, and counts, per gate, how many of the
+     * classes it takes for buggy the gate could have spared.
+     *
+     * @param model         the model trained on A
+     * @param datasets      the datasets to predict, with the columns naming each row still on them
+     * @param positiveClass the label of the buggy class, as it reads in the dataset
+     * @throws DatasetException if the columns naming the rows of a dataset cannot be dropped
+     * @throws MlException      if the model cannot predict a dataset, or the report cannot be written
+     */
+    private void predict(Classifier model, WhatIfDatasets datasets, String positiveClass)
+            throws DatasetException, MlException {
+        DatasetPredictor predictor = new WekaDatasetPredictor(positiveClass);
+        Predictions a = predictDataset(predictor, model, datasets.a(), "A", A_SUFFIX);
+        Predictions withSmells = predictDataset(predictor, model, datasets.withSmells(), "B+", B_PLUS_SUFFIX);
+        predictDataset(predictor, model, datasets.withoutSmells(), "C", C_SUFFIX);
+        List<SmellPrevention> preventions = new ArrayList<>();
+        for (SmellGate gate : SmellGate.values()) {
+            String datasetName = gatedName(gate);
+            Predictions gated = predictDataset(predictor, model, datasets.gated().get(gate), datasetName,
+                    gatedSuffix(gate));
+            SmellPrevention prevention = SmellPrevention.of(gate, a, withSmells, gated);
+            String preventedShare = percent(prevention.preventedShare());
+            String preventableShare = percent(prevention.preventableShare());
+            log.info("Gate {} (zeroing {}): {} of the {} classes predicted buggy in A are predicted clean in "
+                            + "{}, i.e. {} of them and {} of the {} preventable ones, predicted buggy in B+; "
+                            + "{} classes predicted clean in A are predicted buggy in {}",
+                    gate.getLabel(), gate.zeroedMetrics(), prevention.prevented(), prevention.predictedBuggy(),
+                    datasetName, preventedShare, preventableShare, prevention.preventable(),
+                    prevention.introduced(), datasetName);
+            preventions.add(prevention);
+        }
+        CsvWhatIfReportWriter.write(datasetDirectory.resolve(projectName + REPORT_SUFFIX), preventions);
+    }
+
+    /**
+     * Predicts one dataset with the model trained on A, and logs how many of its rows are buggy, by the
+     * label and by the model.
+     *
+     * @param predictor what asks the model
+     * @param model     the model trained on A
+     * @param data      the dataset to predict, with the columns naming each row still on it
+     * @param name      what the study calls the dataset
+     * @param suffix    what its file is named with, after the project, named in the report of a failure
+     * @return what the model answered about each row
+     * @throws DatasetException if the columns naming the rows cannot be dropped
+     * @throws MlException      if the model cannot predict the dataset
+     */
+    private Predictions predictDataset(DatasetPredictor predictor, Classifier model, Instances data,
+                                       String name, String suffix) throws DatasetException, MlException {
+        Instances rows = WekaCsvDatasetReader.withoutIdentityColumns(
+                datasetDirectory.resolve(projectName + suffix), data);
+        Predictions predictions = predictor.predict(model, rows);
+        log.info("Dataset {}: {} rows, {} of them buggy and {} predicted buggy", name, predictions.rows(),
+                predictions.actualBuggy(), predictions.predictedBuggy());
+        return predictions;
+    }
+
+    /**
+     * @param gate a quality gate
+     * @return what the study calls the dataset it builds
+     */
+    private static String gatedName(SmellGate gate) {
+        return GATED_PREFIX + gate.getLabel();
+    }
+
+    /**
+     * @param gate a quality gate
+     * @return what the file of the dataset it builds is named with, after the project
+     */
+    private static String gatedSuffix(SmellGate gate) {
+        return "-" + gatedName(gate) + DATASET_SUFFIX;
+    }
+
+    /**
+     * @param share a share, possibly not a number
+     * @return how it reads in the log
+     */
+    private static String percent(double share) {
+        return Double.isFinite(share) ? String.format(Locale.ROOT, "%.2f%%", share * 100) : "n/a";
     }
 
     /**
@@ -170,6 +278,18 @@ public class WhatIfWorkflow {
             }
         }
         return count;
+    }
+
+    /**
+     * The datasets the what-if study is run over, each with the columns naming its rows still on it.
+     *
+     * @param a             the dataset the models are studied on
+     * @param withSmells    B+, the rows of A holding a smell
+     * @param withoutSmells C, the rows of A holding none
+     * @param gated         every B_G, by the gate it was passed through
+     */
+    private record WhatIfDatasets(Instances a, Instances withSmells, Instances withoutSmells,
+                                  Map<SmellGate, Instances> gated) {
     }
 
 }
