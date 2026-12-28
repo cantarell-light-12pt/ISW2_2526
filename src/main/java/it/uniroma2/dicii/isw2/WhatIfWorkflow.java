@@ -5,15 +5,19 @@ import it.uniroma2.dicii.isw2.dataset.exception.DatasetException;
 import it.uniroma2.dicii.isw2.dataset.impl.WekaCsvDatasetReader;
 import it.uniroma2.dicii.isw2.dataset.impl.WekaCsvDatasetSaver;
 import it.uniroma2.dicii.isw2.ml.DatasetPredictor;
+import it.uniroma2.dicii.isw2.ml.LabelCorrelationAnalyzer;
 import it.uniroma2.dicii.isw2.ml.MlSettings;
 import it.uniroma2.dicii.isw2.ml.ModelTrainer;
 import it.uniroma2.dicii.isw2.ml.SmellDatasetBuilder;
 import it.uniroma2.dicii.isw2.ml.exception.MlException;
+import it.uniroma2.dicii.isw2.ml.impl.CsvCorrelationReportWriter;
 import it.uniroma2.dicii.isw2.ml.impl.CsvWhatIfReportWriter;
+import it.uniroma2.dicii.isw2.ml.impl.SpearmanCorrelationAnalyzer;
 import it.uniroma2.dicii.isw2.ml.impl.WekaClassifierFactory;
 import it.uniroma2.dicii.isw2.ml.impl.WekaDatasetPredictor;
 import it.uniroma2.dicii.isw2.ml.impl.WekaModelTrainer;
 import it.uniroma2.dicii.isw2.ml.impl.WekaSmellDatasetBuilder;
+import it.uniroma2.dicii.isw2.ml.model.LabelCorrelation;
 import it.uniroma2.dicii.isw2.ml.model.ModelConfiguration;
 import it.uniroma2.dicii.isw2.ml.model.Predictions;
 import it.uniroma2.dicii.isw2.ml.model.SmellGate;
@@ -27,6 +31,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -38,8 +43,15 @@ import java.util.Map;
  * <p>
  * Everything starts from <b>A</b>, the dataset the models are studied on: the trimmed dataset
  * {@link MlWorkflow} writes, read back as it is rather than trimmed again out of the whole one, so that
- * the two workflows study the very same rows and {@link MlWorkflow} has to have run first. Out of it
- * come:
+ * the two workflows study the very same rows and {@link MlWorkflow} has to have run first.
+ * <p>
+ * Before anything is built out of it, A is asked how strongly each of its metrics moves with the label:
+ * Spearman's rank correlation of every metric with whether the class is buggy, written to
+ * {@code <project>-spearman.csv}, one row per metric. That is what the study is to be read against: a
+ * model can only be moved by zeroing the smells as far as it relies on them, and it can only rely on them
+ * as far as they tell the buggy classes apart, which the size and history metrics may do better.
+ * <p>
+ * Out of A then come:
  * <ul>
  *     <li><b>B+</b>, the rows of A counting at least one smell, of any severity;</li>
  *     <li><b>C</b>, the rows of A counting none, so that B+ and C split A in two;</li>
@@ -75,6 +87,7 @@ public class WhatIfWorkflow {
     private static final String C_SUFFIX = "-C.csv";
     private static final String GATED_PREFIX = "B_";
     private static final String REPORT_SUFFIX = "-whatif.csv";
+    private static final String CORRELATION_SUFFIX = "-spearman.csv";
 
     private final String projectName;
     private final Path datasetDirectory;
@@ -91,6 +104,8 @@ public class WhatIfWorkflow {
         try {
             MlSettings settings = MlSettings.load();
             Instances a = trimmedDataset();
+            correlate(a, settings.positiveClass());
+            log.info("Spearman correlation computed successfully!");
             WhatIfDatasets datasets = buildDatasets(a, settings.positiveClass());
             log.info("What-if datasets built successfully!");
             Classifier model = train(a, settings);
@@ -100,7 +115,8 @@ public class WhatIfWorkflow {
         } catch (DatasetException e) {
             log.error("Error reading the dataset, or writing the ones built out of it", e);
         } catch (MlException e) {
-            log.error("Error building the what-if datasets, training the model on them or predicting them", e);
+            log.error("Error correlating the metrics with the label, building the what-if datasets, "
+                    + "training the model on them or predicting them", e);
         }
     }
 
@@ -111,6 +127,30 @@ public class WhatIfWorkflow {
     private Instances trimmedDataset() throws DatasetException {
         return new WekaCsvDatasetReader().readRetainingIdentity(
                 datasetDirectory.resolve(projectName + MlWorkflow.TRIMMED_SUFFIX));
+    }
+
+    /**
+     * Measures how strongly each metric of A moves with the label, logs the metrics from the strongest
+     * correlation down, whatever its sign, and writes them in the order A holds them.
+     *
+     * @param a             the dataset the models are studied on, with the columns naming each row
+     * @param positiveClass the label of the buggy class, as it reads in the dataset
+     * @throws DatasetException if the columns naming the rows cannot be dropped
+     * @throws MlException      if a metric is not a number, or the report cannot be written
+     */
+    private void correlate(Instances a, String positiveClass) throws DatasetException, MlException {
+        Instances rows = WekaCsvDatasetReader.withoutIdentityColumns(
+                datasetDirectory.resolve(projectName + MlWorkflow.TRIMMED_SUFFIX), a);
+        LabelCorrelationAnalyzer analyzer = new SpearmanCorrelationAnalyzer(positiveClass);
+        List<LabelCorrelation> correlations = analyzer.correlate(rows);
+        List<LabelCorrelation> ranked = new ArrayList<>(correlations);
+        ranked.sort(Comparator.comparingDouble(WhatIfWorkflow::strength).reversed());
+        for (LabelCorrelation correlation : ranked) {
+            log.info("Spearman's rho of {} with {}: {} over {} rows", correlation.metric(),
+                    rows.classAttribute().name(), decimal(correlation.rho()), correlation.rows());
+        }
+        CsvCorrelationReportWriter.write(datasetDirectory.resolve(projectName + CORRELATION_SUFFIX),
+                correlations);
     }
 
     /**
@@ -247,6 +287,23 @@ public class WhatIfWorkflow {
      */
     private static String percent(double share) {
         return Double.isFinite(share) ? String.format(Locale.ROOT, "%.2f%%", share * 100) : "n/a";
+    }
+
+    /**
+     * @param correlation how a metric moves with the label
+     * @return how strongly it does, whatever the sign, below every other if it cannot be told: not a
+     * number would otherwise rank above every figure that is one
+     */
+    private static double strength(LabelCorrelation correlation) {
+        return Double.isNaN(correlation.rho()) ? -1 : Math.abs(correlation.rho());
+    }
+
+    /**
+     * @param value a figure, possibly not a number
+     * @return how it reads in the log
+     */
+    private static String decimal(double value) {
+        return Double.isFinite(value) ? String.format(Locale.ROOT, "%.4f", value) : "n/a";
     }
 
     /**
