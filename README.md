@@ -70,3 +70,36 @@ Precision, recall, F1 and AUC are of the **buggy** class alone rather than avera
 The test figures are expected to be the lower pair, and the distance between the two phases is itself a result: it is how much of the validation score was the model recognising classes it had already met rather than recognising faults.
 
 Which classifiers are trained is configuration rather than code (`project.ml.classifiers`), so that the comparison can be extended to several models, and the workflow takes the rows to train on as an argument, so that it can equally be run over a dataset reduced by feature selection.
+
+## Milestone 3: What-if analysis
+This milestone estimates how many buggy classes could have been avoided, had the code held no smells, following the what-if method of Falessi et al. ("What if I had no smells?", ESEM 2017): a classifier is trained on the actual data and then asked about synthetic data in which the smell counts are set to zero, every other metric left as it is.
+
+Before any synthetic dataset is built, the workflow measures **Spearman's rank correlation** between each of the 25 metrics of the trimmed dataset and the `Buggy` label (ties ranked by their mean rank, rows missing the metric left out of its figure), and writes it as `<project>-spearman.csv`, one row per metric (`Metric, Rho, Rows`). It says what to expect of the what-if analysis: a model can only rely on the smells as far as they tell buggy classes apart. On ZooKeeper, the history and size metrics move with the label the most (WNBF 0.518, MCH 0.458, CIS 0.440, LOC 0.424). MS (0.387) and HS (0.348) are lower, and BS (0.216), LS (0.078) and IS (0.077) are among the weakest.
+
+Since the dataset counts the smells by PMD severity, the analysis simulates one **quality gate** per severity: a gate rejects the smells of its severity and of every more severe one. All datasets are built out of the trimmed dataset of Milestone 2 (so `MlMain` has to have run first):
+- **A**: the trimmed dataset itself (4583 rows, 864 buggy).
+- **B+**: the rows of A holding at least one smell (3736 rows, 826 buggy).
+- **C**: the rows of A holding none (847 rows, 38 buggy); B+ and C split A in two.
+- **B_G**, one per gate (`B_BS` … `B_IS`): every row of A, with the smells the gate covers set to zero, from the most severe down to its threshold (BS → {BS}, HS → {BS, HS}, … IS → all five).
+
+The model is the best one of Milestone 2, a random forest with no balancing and no feature selection (`project.ml.whatIf.*`), trained on the whole of A. It then predicts every dataset, and A and each B_G are compared row by row:
+- **Prevented**: the classes predicted buggy in A and clean in B_G, i.e. those the gate would have spared.
+- **Introduced**: the classes predicted clean in A and buggy in B_G, reported apart rather than netted against the prevented ones.
+
+The prevented classes are reported as a share of the classes predicted buggy in A, and of the *preventable* ones, those predicted buggy in B+: zeroing the smells of a class that has none changes nothing. Every count is of the model's answers, not of the labels, since the label of a class without its smells was never observed.
+
+The datasets are written as `<project>-A.csv`, `-Bplus.csv`, `-C.csv` and `-B_<gate>.csv`, the results as `<project>-whatif.csv`, one row per gate:
+
+| Gate | Zeroed smells | Prevented | Introduced | Prevented / A | Prevented / B+ |
+|------|---------------|----------:|-----------:|--------------:|---------------:|
+| BS | BS | 0 | 0 | 0.00% | 0.00% |
+| HS | BS, HS | 10 | 0 | 1.16% | 1.21% |
+| MS | BS, HS, MS | 20 | 5 | 2.31% | 2.42% |
+| LS | BS, HS, MS, LS | 25 | 6 | 2.89% | 3.03% |
+| IS | all five | 25 | 6 | 2.89% | 3.03% |
+
+On ZooKeeper, avoiding every smell would spare about 3% of the buggy classes. The effect is small mainly because the smell counts grow with the size of the class (Spearman's ρ = 0.896 with LOC), so the forest finds the same information in the size metrics, which the what-if datasets leave unchanged.
+
+```bash
+mvn exec:java -Dexec.mainClass=it.uniroma2.dicii.isw2.WhatIfMain
+```
